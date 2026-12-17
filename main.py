@@ -16,6 +16,7 @@ Run:  python3 -P -s main.py            (grader: python3 -P -s /bot/main.py)
        MAKEFUN_OUTPUT_DIR=/tmp/out python3 main.py   (local run)
 """
 
+import hashlib
 import os
 import sys
 
@@ -49,6 +50,23 @@ def read_jpeg_dimensions(data):
     raise ValueError("no JPEG SOF marker found")
 
 
+def verify_jpeg_whole(data):
+    """Check the JPEG is structurally whole: SOI, one SOF, and an EOI
+    marker as the last two bytes, with no trailing junk after it."""
+    if len(data) < 4:
+        raise ValueError("JPEG too short to be whole")
+    if data[:2] != b"\xff\xd8":
+        raise ValueError("not a JPEG (missing SOI marker)")
+    if data[-2:] != b"\xff\xd9":
+        raise ValueError("not a whole JPEG (missing trailing EOI marker)")
+    width, height = read_jpeg_dimensions(data)
+    return width, height
+
+
+def sha256_hex(data):
+    return hashlib.sha256(data).hexdigest()
+
+
 def main():
     here = os.path.dirname(os.path.abspath(__file__))
     asset = os.path.join(here, "assets", "entry.jpg")
@@ -61,7 +79,7 @@ def main():
         raise SystemExit(
             "entry image is %d bytes, over the 1 MiB gate" % len(data)
         )
-    width, height = read_jpeg_dimensions(data)
+    width, height = verify_jpeg_whole(data)
     if (width, height) != EXPECTED_SIZE:
         raise SystemExit(
             "entry image is %dx%d, expected 1024x1024" % (width, height)
@@ -73,7 +91,21 @@ def main():
     with open(out_path, "wb") as f:
         f.write(data)
 
-    print("wrote %s (%dx%d JPEG, %d bytes)" % (out_path, width, height, len(data)))
+    # Verify the write: re-read the output and require it byte-identical
+    # to the shipped asset, so a truncated or corrupted write fails loudly
+    # instead of shipping a broken entry.
+    with open(out_path, "rb") as f:
+        written = f.read()
+    if written != data:
+        raise SystemExit(
+            "output %s differs from assets/entry.jpg "
+            "(wrote %d bytes, expected %d)" % (out_path, len(written), len(data))
+        )
+
+    print(
+        "wrote %s (%dx%d JPEG, %d bytes, sha256 %s)"
+        % (out_path, width, height, len(data), sha256_hex(data))
+    )
 
 
 if __name__ == "__main__":
